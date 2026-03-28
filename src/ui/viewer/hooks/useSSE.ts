@@ -1,7 +1,13 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Observation, Summary, UserPrompt, StreamEvent } from '../types';
 import { API_ENDPOINTS } from '../constants/api';
 import { TIMING } from '../constants/timing';
+
+export type ClientSSEEvent = StreamEvent & {
+  type: 'client_connected' | 'client_heartbeat' | 'client_disconnected';
+};
+
+type ClientEventHandler = (event: ClientSSEEvent) => void;
 
 export function useSSE() {
   const [observations, setObservations] = useState<Observation[]>([]);
@@ -13,6 +19,12 @@ export function useSSE() {
   const [queueDepth, setQueueDepth] = useState(0);
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout>();
+  const clientEventHandlerRef = useRef<ClientEventHandler | null>(null);
+
+  /** Register a handler for client SSE events (connect/heartbeat/disconnect) */
+  const onClientEvent = useCallback((handler: ClientEventHandler) => {
+    clientEventHandlerRef.current = handler;
+  }, []);
 
   useEffect(() => {
     const connect = () => {
@@ -25,7 +37,7 @@ export function useSSE() {
       eventSourceRef.current = eventSource;
 
       eventSource.onopen = () => {
-        console.log('[SSE] Connected');
+        // SSE connected
         setIsConnected(true);
         // Clear any pending reconnect
         if (reconnectTimeoutRef.current) {
@@ -41,7 +53,7 @@ export function useSSE() {
         // Reconnect after delay
         reconnectTimeoutRef.current = setTimeout(() => {
           reconnectTimeoutRef.current = undefined; // Clear before reconnecting
-          console.log('[SSE] Attempting to reconnect...');
+          // SSE reconnecting
           connect();
         }, TIMING.SSE_RECONNECT_DELAY_MS);
       };
@@ -51,16 +63,14 @@ export function useSSE() {
 
         switch (data.type) {
           case 'initial_load':
-            console.log('[SSE] Initial load:', {
-              projects: data.projects?.length || 0
-            });
+            // Initial load
             // Only load projects list - data will come via pagination
             setProjects(data.projects || []);
             break;
 
           case 'new_observation':
             if (data.observation) {
-              console.log('[SSE] New observation:', data.observation.id);
+              // New observation received
               setObservations(prev => [data.observation, ...prev]);
             }
             break;
@@ -68,7 +78,7 @@ export function useSSE() {
           case 'new_summary':
             if (data.summary) {
               const summary = data.summary;
-              console.log('[SSE] New summary:', summary.id);
+              // New summary received
               setSummaries(prev => [summary, ...prev]);
             }
             break;
@@ -76,16 +86,25 @@ export function useSSE() {
           case 'new_prompt':
             if (data.prompt) {
               const prompt = data.prompt;
-              console.log('[SSE] New prompt:', prompt.id);
+              // New prompt received
               setPrompts(prev => [prompt, ...prev]);
             }
             break;
 
           case 'processing_status':
             if (typeof data.isProcessing === 'boolean') {
-              console.log('[SSE] Processing status:', data.isProcessing, 'Queue depth:', data.queueDepth);
+              // Processing status update
               setIsProcessing(data.isProcessing);
               setQueueDepth(data.queueDepth || 0);
+            }
+            break;
+
+          case 'client_connected':
+          case 'client_heartbeat':
+          case 'client_disconnected':
+            // Client SSE event
+            if (clientEventHandlerRef.current) {
+              clientEventHandlerRef.current(data as ClientSSEEvent);
             }
             break;
         }
@@ -105,5 +124,5 @@ export function useSSE() {
     };
   }, []);
 
-  return { observations, summaries, prompts, projects, isProcessing, queueDepth, isConnected };
+  return { observations, summaries, prompts, projects, isProcessing, queueDepth, isConnected, onClientEvent };
 }

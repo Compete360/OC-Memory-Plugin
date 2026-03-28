@@ -12,6 +12,24 @@ import { HOOK_EXIT_CODES } from '../../shared/hook-constants.js';
 import { logger } from '../../utils/logger.js';
 import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';
+import { getNetworkMode, getNodeName } from '../../shared/node-identity.js';
+
+function getDashboardUrl(port: number): string {
+  return `http://localhost:${port}`;
+}
+
+function getNetworkStatusLine(port: number, settings: ReturnType<typeof SettingsDefaultsManager.loadFromFile>): string {
+  const mode = getNetworkMode();
+  if (mode === 'standalone') return '';
+  if (mode === 'server') {
+    const nodeName = getNodeName();
+    return `\n  Mode: server | Node: ${nodeName}\n  Remote: http://${nodeName}:${port}`;
+  }
+  if (mode === 'client') {
+    return `\n  Mode: client → ${settings.CLAUDE_MEM_SERVER_HOST} | Node: ${getNodeName()}`;
+  }
+  return '';
+}
 
 export const contextHandler: EventHandler = {
   async execute(input: NormalizedHookInput): Promise<HookResult> {
@@ -68,13 +86,15 @@ export const contextHandler: EventHandler = {
       const coloredTimeline = colorResult.trim();
       const platform = input.platform;
 
-      // Use colored timeline for display if available, otherwise fall back to 
-      // plain markdown context (especially useful for platforms like Gemini 
+      // Use colored timeline for display if available, otherwise fall back to
+      // plain markdown context (especially useful for platforms like Gemini
       // where we want to ensure visibility even if colors aren't fetched).
       const displayContent = coloredTimeline || (platform === 'gemini-cli' || platform === 'gemini' ? additionalContext : '');
 
+      const dashboardUrl = getDashboardUrl(port);
+      const networkStatus = getNetworkStatusLine(port, settings);
       const systemMessage = showTerminalOutput && displayContent
-        ? `${displayContent}\n\nView Observations Live @ http://localhost:${port}`
+        ? `${displayContent}\n\nView Observations Live @ ${dashboardUrl}${networkStatus}`
         : undefined;
 
       return {
